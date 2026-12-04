@@ -1,6 +1,7 @@
 import os
 import json
 import sqlite3
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TypedDict
@@ -11,6 +12,7 @@ from langgraph.graph import StateGraph, START, END
 
 APP_TITLE = "Personal AI Workforce"
 MODEL = "gemini-3.8-flash"
+FALLBACK_MODEL = "gemini-3.5-flash-lite"
 DB_PATH = Path("workforce.db")
 
 
@@ -156,6 +158,65 @@ def build_memory_context():
 # -----------------------------
 # Gemini model calls
 # -----------------------------
+def is_temporary_overload(exc: Exception) -> bool:
+    """Return True for temporary Gemini service-unavailable errors."""
+    message = str(exc).lower()
+    return (
+        "503" in message
+        or "unavailable" in message
+        or "high demand" in message
+        or "temporarily overloaded" in message
+    )
+
+
+def generate_with_fallback(client, prompt):
+    """
+    Try the primary model with short exponential backoff.
+    If it remains unavailable, try the lighter fallback model.
+    """
+    last_error = None
+
+    for attempt, delay in enumerate((0, 2, 4), start=1):
+        if delay:
+            time.sleep(delay)
+        try:
+            response = client.models.generate_content(
+                model=MODEL,
+                contents=prompt,
+            )
+            answer = getattr(response, "text", None)
+            if not answer:
+                raise RuntimeError("The model returned an empty response.")
+            return answer.strip(), MODEL
+        except Exception as exc:
+            last_error = exc
+            if not is_temporary_overload(exc):
+                raise
+
+    # The primary model remained unavailable; try the lighter fallback.
+    for delay in (0, 2):
+        if delay:
+            time.sleep(delay)
+        try:
+            response = client.models.generate_content(
+                model=FALLBACK_MODEL,
+                contents=prompt,
+            )
+            answer = getattr(response, "text", None)
+            if not answer:
+                raise RuntimeError("The fallback model returned an empty response.")
+            return answer.strip(), FALLBACK_MODEL
+        except Exception as exc:
+            last_error = exc
+            if not is_temporary_overload(exc):
+                raise
+
+    raise RuntimeError(
+        "Both Gemini models are temporarily unavailable. "
+        f"Primary: {last_error}. Try again later."
+    )
+
+
 def ask_gemini(client, role, instructions, task, context, memory, extra=""):
     prompt = f"""
 You are the {role} in a supervised personal AI workforce.
@@ -182,14 +243,8 @@ Rules:
 - Distinguish facts, assumptions, and recommendations.
 - Do not send messages, spend money, publish, delete files, or take external actions.
 """
-    response = client.models.generate_content(
-        model=MODEL,
-        contents=prompt,
-    )
-    answer = getattr(response, "text", None)
-    if not answer:
-        raise RuntimeError("The model returned an empty response.")
-    return answer.strip()
+    answer, _used_model = generate_with_fallback(client, prompt)
+    return answer
 
 
 # -----------------------------
@@ -310,7 +365,8 @@ st.caption("Version 1 · Supervised autonomy · Two concurrent specialist agents
 with st.sidebar:
     st.header("Control center")
     st.success("Dashboard unlocked")
-    st.write(f"**Model:** `{MODEL}`")
+    st.write(f"**Primary model:** `{MODEL}`")
+    st.write(f"**Backup model:** `{FALLBACK_MODEL}`")
     st.write("**Workflow:** Manager → Research + Analysis → Reviewer")
     st.write("**Memory:** SQLite task history")
     if st.button("Lock dashboard"):
@@ -343,13 +399,13 @@ with st.expander("1 · Test your AI connection", expanded=True):
     st.write("Run this once before your first assignment.")
     if st.button("Test Gemini connection"):
         try:
-            with st.spinner("Testing the AI connection..."):
-                response = client.models.generate_content(
-                    model=MODEL,
-                    contents="Reply with exactly: AI CONNECTION WORKED",
+            with st.spinner("Testing the primary model and backup if needed..."):
+                answer, used_model = generate_with_fallback(
+                    client,
+                    "Reply with exactly: AI CONNECTION WORKED",
                 )
-            st.success("Connection successful.")
-            st.write(response.text or "The model responded.")
+            st.success(f"Connection successful using {used_model}.")
+            st.write(answer)
         except Exception as exc:
             st.error("Connection test failed.")
             st.code(str(exc))
