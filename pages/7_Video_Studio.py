@@ -1,5 +1,5 @@
 import streamlit as st
-import os, hmac, json, tempfile, pathlib, asyncio, subprocess, math, wave, struct, re
+import os, hmac, hashlib, json, tempfile, pathlib, asyncio, subprocess, math, wave, struct, re
 from urllib.parse import urlsplit
 import requests, edge_tts, imageio_ffmpeg
 
@@ -44,14 +44,23 @@ try:
     if not isinstance(scenes,list) or not 1<=len(scenes)<=40: raise ValueError()
     for s in scenes:
         u=urlsplit(s["url"])
-        if u.scheme!="https" or u.netloc not in ("gen.krea.ai","app-uploads.krea.ai") or s["speaker"] not in voices or not isinstance(s["line"],str) or not 1<=len(s["line"].strip())<=500 or type(s["video"]) is not bool or s.get("effect","none") not in freqs: raise ValueError()
+        if u.scheme!="https" or u.query or u.fragment or not ((u.netloc=="gen.krea.ai" and re.fullmatch(r"/images/provenance/[a-f0-9-]+/[a-f0-9-]+\.png",u.path)) or (u.netloc=="app-uploads.krea.ai" and re.fullmatch(r"/public/[a-f0-9-]+-video\.mp4",u.path))) or s["speaker"] not in voices or not isinstance(s["line"],str) or not 1<=len(s["line"].strip())<=500 or type(s["video"]) is not bool or s.get("effect","none") not in freqs: raise ValueError()
 except Exception:
     st.error("Invalid manifest. Use approved Krea URLs and the original structure.")
     st.stop()
 st.download_button("Export manifest",raw,"scenes.json")
 w=st.selectbox("Output width",[540,720,1080])
 h=w*16//9
-approved=st.checkbox("I approve these assets and script for rendering only.")
+preview=st.checkbox("Render one scene only (recommended first test)",value=True)
+if preview:
+    scene_index=st.selectbox("Preview scene",range(len(scenes)),format_func=lambda i: f"{i+1}: {scenes[i]['speaker']}")
+    scenes=[scenes[scene_index]]
+approval_id=hashlib.sha256(json.dumps([scenes,w,preview],sort_keys=True).encode()).hexdigest()
+if st.session_state.get("v3_approval_id")!=approval_id:
+    st.session_state["v3_approved"]=False
+    st.session_state["v3_approval_id"]=approval_id
+    st.session_state.pop("v3_result",None)
+approved=st.checkbox("I approve these assets and script for rendering only.",key="v3_approved")
 ff=imageio_ffmpeg.get_ffmpeg_exe()
 def run(*args):
     subprocess.run([ff,"-hide_banner","-loglevel","error","-y",*map(str,args)],check=True,capture_output=True,timeout=240)
@@ -75,7 +84,8 @@ async def render(root,status):
         local=0
         with wave.open(str(audio),"wb") as out:
             out.setparams((1,2,24000,0,"NONE","not compressed"))
-            for k,phrase in enumerate(re.findall(r"[^.!?]+[.!?]*",s["line"])):
+            phrases=[part for sentence in re.findall(r"[^.!?]+[.!?]*",s["line"]) for part in (" ".join(sentence.split()[j:j+9]) for j in range(0,len(sentence.split()),9))]
+            for k,phrase in enumerate(phrases):
                 if not phrase.strip(): continue
                 mp=root/f"{i}_{k}.mp3"; wav=root/f"{i}_{k}.wav"
                 await asyncio.wait_for(edge_tts.Communicate(phrase.strip(),voices[s["speaker"]],rate="-5%").save(str(mp)),timeout=90)
@@ -94,7 +104,7 @@ async def render(root,status):
             f.writeframes(b"".join(struct.pack("<h",int(2800*math.sin(2*math.pi*freq*j/24000)*math.exp(-5*j/24000))) for j in range(int(d*24000))))
         out=root/f"clip{i}.mp4"
         vf=f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps=30" if s["video"] else f"scale={w*2}:{h*2}:force_original_aspect_ratio=increase,crop={w*2}:{h*2},zoompan=z='min(1.10,1+on*0.0004)':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s={w}x{h}:fps=30,setsar=1"
-        run(*(["-stream_loop","-1"] if s["video"] else ["-loop","1","-framerate","30"]),"-i",src,"-i",audio,"-i",effect,"-filter_complex","[1:a]apad[a];[a][2:a]amix=inputs=2:duration=longest:normalize=0[m]","-map","0:v","-map","[m]","-vf",vf,"-t",d,"-c:v","libx264","-preset","ultrafast","-threads","2","-pix_fmt","yuv420p","-c:a","aac","-ar","48000","-ac","2",out)
+        run(*(["-stream_loop","-1"] if s["video"] else ["-loop","1","-framerate","30"]),"-i",src,"-i",audio,"-i",effect,"-filter_complex","[1:a]apad[a];[a][2:a]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.95[m]","-map","0:v","-map","[m]","-vf",vf,"-t",d,"-c:v","libx264","-preset","ultrafast","-threads","2","-pix_fmt","yuv420p","-c:a","aac","-ar","48000","-ac","2",out)
         clips.append(out); t+=d
     lst=root/"clips.txt"; lst.write_text("\n".join(f"file '{p.name}'" for p in clips))
     final=root/"episode.mp4";run("-f","concat","-safe","0","-i",lst,"-c","copy",final)
