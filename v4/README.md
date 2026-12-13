@@ -1,4 +1,24 @@
-# Mirror Awakening • V4 prototype
+# Episode 1 • V4 production
+
+## Power Test classroom sequence
+
+Run from the repository root in Windows PowerShell with the .NET Framework x64 compiler, Python, Pillow and NumPy. The visual check needs no private files, encoder or network access.
+
+```powershell
+python v4/classroom.py check
+```
+
+This builds the classroom from `v4/Kai.cs` and `v4/Academy.cs` and writes a 15-frame contact sheet to `academy.jpg`. The build generates `v4/Shared.tmp.cs` and `v4/Academy.exe` locally. Keep these generated files out of source control. The classroom script extracts shared rig code from the current Kai source, so rerun this check after editing the rig.
+
+For the 650-frame classroom video, keep the original private `mix.wav` (44.1 kHz mono, 16-bit PCM) and `Episode1.srt` at the repository root. The export uses the first 24 caption cues, Windows Impact font and the encoder described below.
+
+```powershell
+python v4/cut_academy.py
+```
+
+This rebuilds the scene and writes `Power_Test_V41.mp4` at 720 × 1280, 24 fps, plus `Academy.wav` and `Academy.srt`. Existing outputs with those names are replaced. Keep the inputs and outputs private.
+
+## Mirror Awakening prototype
 
 This Windows build renders 240 frames at 720 × 1280 and 24 fps. The standalone C# renderer uses the CPU to draw a procedural 3D bedroom, articulated character and a separate reflection pass. It needs no game installation, cloud account, asset download or API key. All paths below are relative to the repository root.
 
