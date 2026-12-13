@@ -1,7 +1,8 @@
 import streamlit as st
-import os, hmac, hashlib, json, tempfile, pathlib, asyncio, subprocess, math, wave, struct, re
+import os, hmac, hashlib, json, tempfile, pathlib, asyncio, subprocess, math, wave, re
 from urllib.parse import urlsplit
 import requests, edge_tts, imageio_ffmpeg
+import numpy as np
 
 try:
     password = str(st.secrets.get("APP_PASSWORD", "") or os.getenv("APP_PASSWORD", ""))
@@ -44,7 +45,7 @@ try:
     if not isinstance(scenes,list) or not 1<=len(scenes)<=40: raise ValueError()
     for s in scenes:
         u=urlsplit(s["url"])
-        if u.scheme!="https" or u.query or u.fragment or not ((u.netloc=="gen.krea.ai" and re.fullmatch(r"/images/provenance/[a-f0-9-]+/[a-f0-9-]+\.png",u.path)) or (u.netloc=="app-uploads.krea.ai" and re.fullmatch(r"/public/[a-f0-9-]+-video\.mp4",u.path))) or s["speaker"] not in voices or not isinstance(s["line"],str) or not 1<=len(s["line"].strip())<=500 or type(s["video"]) is not bool or s.get("effect","none") not in freqs: raise ValueError()
+        if u.scheme!="https" or u.query or u.fragment or not ((u.netloc=="gen.krea.ai" and re.fullmatch(r"/images/provenance/[a-f0-9-]+/[a-f0-9-]+\.png",u.path)) or (u.netloc=="app-uploads.krea.ai" and re.fullmatch(r"/public/[a-f0-9-]+-video\.mp4",u.path))) or s["speaker"] not in voices or not isinstance(s["line"],str) or not 1<=len(s["line"].strip())<=500 or type(s["video"]) is not bool or s["video"] != u.path.endswith(".mp4") or not any(c.isalnum() for c in s["line"]) or s.get("effect","none") not in freqs: raise ValueError()
 except Exception:
     st.error("Invalid manifest. Use approved Krea URLs and the original structure.")
     st.stop()
@@ -67,6 +68,32 @@ def run(*args):
 def stamp(t):
     m=round(t*1000)
     return f"{m//3600000:02}:{m//60000%60:02}:{m//1000%60:02},{m%1000:03}"
+def score(path, frames, start, effect):
+    # Generate exactly 800 samples per 30 fps frame. Keep the pad continuous across cuts.
+    with wave.open(str(path), "wb") as out:
+        out.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+        for base in range(0, frames*800, 24000):
+            local = np.arange(base, min(base+24000, frames*800)) / 24000
+            t = local + start
+            phase = 2*np.pi*t
+            pad = (np.sin(55*phase) + .55*np.sin(82.41*phase) + .35*np.sin(130.81*phase))
+            mix = 580*pad*(.72 + .28*np.cos(phase*.4))*np.minimum(1, t*4)
+            x = 2*np.pi*local
+            tone = np.sin(freqs[effect]*x)
+            if effect == "chime":
+                tone += .4*np.sin(1760*x)
+            elif effect == "electric":
+                tone = np.tanh(3*tone)*np.sin(19*x)
+            elif effect == "error":
+                tone *= np.cos(3*x)
+            elif effect == "whoosh":
+                tone = np.sin(x*(90+440*local))*np.minimum(1, 7*local)
+            elif effect in ("bass", "impact"):
+                tone = np.sin(freqs[effect]*x - 22*np.exp(-16*local))
+            mix += 3300*tone*np.exp(-5*local)*np.minimum(1, 200*local)
+            out.writeframes(mix.astype("<i2").tobytes())
+
+
 async def render(root,status):
     clips=[]; subs=[]; t=0
     for i,s in enumerate(scenes):
@@ -96,18 +123,24 @@ async def render(root,status):
                 subs.append(f"{len(subs)+1}\n{stamp(t+local)} --> {stamp(t+local+d)}\n{phrase.strip()}\n")
                 local+=d
         if local<=0: raise ValueError("Empty narration")
-        d=math.ceil((local+.35)*30)/30
+        frames=math.ceil((local+.35)*30)
+        d=frames/30
         effect=root/f"fx{i}.wav"
-        with wave.open(str(effect),"wb") as f:
-            f.setparams((1,2,24000,0,"NONE","not compressed"))
-            freq=freqs[s.get("effect","none")]
-            f.writeframes(b"".join(struct.pack("<h",int(2800*math.sin(2*math.pi*freq*j/24000)*math.exp(-5*j/24000))) for j in range(int(d*24000))))
-        out=root/f"clip{i}.mp4"
-        vf=f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps=30" if s["video"] else f"scale={w*2}:{h*2}:force_original_aspect_ratio=increase,crop={w*2}:{h*2},zoompan=z='min(1.10,1+on*0.0004)':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s={w}x{h}:fps=30,setsar=1"
-        run(*(["-stream_loop","-1"] if s["video"] else ["-loop","1","-framerate","30"]),"-i",src,"-i",audio,"-i",effect,"-filter_complex","[1:a]apad[a];[a][2:a]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.95[m]","-map","0:v","-map","[m]","-vf",vf,"-t",d,"-c:v","libx264","-preset","ultrafast","-threads","2","-pix_fmt","yuv420p","-c:a","aac","-ar","48000","-ac","2",out)
+        score(effect,frames,t,s.get("effect","none"))
+        # PCM avoids accumulated AAC encoder delay when concatenating scenes.
+        out=root/f"clip{i}.mov"
+        vf=f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps=30" if s["video"] else f"scale={w*2}:{h*2}:force_original_aspect_ratio=increase,crop={w*2}:{h*2},zoompan=z='min(1.10,1+on*0.0004)':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={frames}:s={w}x{h}:fps=30,setsar=1"
+        vf+=f",fade=t=in:s=0:n=3,fade=t=out:s={frames-4}:n=4"
+        run(*(["-stream_loop","-1"] if s["video"] else []),"-i",src,"-i",audio,"-i",effect,"-filter_complex","[1:a]apad[a];[a][2:a]amix=inputs=2:duration=shortest:normalize=0,alimiter=limit=0.95:level=0[m]","-map","0:v","-map","[m]","-vf",vf,"-t",d,"-c:v","libx264","-preset","ultrafast","-threads","2","-pix_fmt","yuv420p","-c:a","pcm_s16le","-ar","24000","-ac","1",out)
         clips.append(out); t+=d
     lst=root/"clips.txt"; lst.write_text("\n".join(f"file '{p.name}'" for p in clips))
-    final=root/"episode.mp4";run("-f","concat","-safe","0","-i",lst,"-c","copy",final)
+    captions=root/"episode.srt"
+    captions.write_text("\n".join(subs), encoding="utf-8")
+    final=root/"episode.mp4"
+    run("-f","concat","-safe","1","-i",lst,"-i",captions,
+        "-map","0:v","-map","0:a","-map","1:s","-c:v","copy",
+        "-c:a","aac","-ar","48000","-b:a","128k","-af",f"afade=t=out:st={t-.25}:d=0.25",
+        "-c:s","mov_text","-metadata:s:s:0","language=eng","-movflags","+faststart",final)
     return final.read_bytes(),"\n".join(subs)
 if st.button("Render approved episode",disabled=not approved):
     status=st.empty()
