@@ -2,6 +2,13 @@
 using System; partial class Studio {
 static int shot,accent;
 static double local,power;
+// One digit per frame comes from the private mix during export.
+static readonly string mouth=Environment.GetEnvironmentVariable("ACADEMY_MOUTH");
+static double mouthOpening(){
+ int frame=(int)Math.Round(T*24);
+ if(mouth==null||frame>=mouth.Length)return .47+.45*Math.Sin(24*T);
+ return (mouth[frame]-'0')/9.0;
+}
 static void hall(){
  b(0,-.08,1,12,.15,16,0x414360);
  for(int i=-5;i<=5;i++){
@@ -10,7 +17,22 @@ static void hall(){
  }
  b(0,2.6,3.18,12,5.2,.15,0x44507a);
  b(0,5.2,0,12,.1,15,0x596080);
+ // Inset panels and suspended, illuminated ceiling beams frame the test bay.
+ for(int row=0;row<5;row++){
+  double z=2.5-1.65*row;
+  b(0,5.04,z,9.9,.14,.14,0x243255);
+  b(0,4.96,z,3.8,.035,.08,0xffdf99,1);
+ }
  for(int s=-1;s<=1;s+=2){
+ b(s*2.24,2.42,3.01,.12,4.85,.12,0x273556);
+ b(s*2.24,2.42,2.93,.032,4.84,.025,0xeab464,1);
+ b(s*3.48,2.74,2.96,1.13,3.5,.05,0x752a4c);
+ for(int edge=-1;edge<=1;edge+=2)
+  b(s*3.48+.49*edge,2.74,2.91,.032,3.5,.04,0xffc764,1);
+ Pose crest=world.move(new V(s*3.48,3.05,2.88)).rz(.7854);
+ box(crest,new V(),new V(.56,.56,.04),0xffc764,1);
+ box(crest,new V(0,0,-.04),new V(.42,.42,.04),0x34224c);
+ box(crest,new V(0,0,-.07),new V(.19,.19,.04),0xffc764,1);
  b(5*s,2.5,0,.16,5,14,0x343964);
  b(2.7*s,2.54,3, .19,5.1,.28,0x252443);
  for(int j=0;j<6;j++){
@@ -29,7 +51,7 @@ static void hall(){
  b(x,.58,z,1.42,.29,.59,0x353654);
  b(x,.845,z,.5,.04,.41,0xffeabd);
  for(int p=-1;p<=1;p+=2)b(x+.6*p,.26,z,.07,.55,.52,0x263456);
- if(shot==0||shot==3||shot>4)student(3+(k+j)%3,x,z-.68,3.14-s*.29,-.18);
+ student(3+(k+j)%3,x,z-.68,3.14-s*.29,-.18);
  }}
  b(1.48*s,1.37,1.29,.21,2.73,.38,0x202941);
  b(1.48*s,1.37,1.08,.056,2.55,.05,accent,1);
@@ -42,7 +64,7 @@ static void hall(){
  b(0,.09,1.18,2.95,.16,2.06,0x20293c);
  b(0,.18,1.18,2.85,.04,1.97,accent,1);
  b(0,.21,1.18,2.71,.04,1.83,0x354261);
- if(shot==0||shot==3){
+ if(shot==0||shot==3||(T>8.18&&T<9.46)){
  for(int j=-5;j<=5;j++)b(.196*j,3.37,2.59,.105,.15+.34*Math.Abs(Math.Sin(3*T+j*.46)),.04,accent,1);
  }else{
  string digits=shot==1?"720":shot==2?"9800":"0";
@@ -61,7 +83,7 @@ static void bolt(V a,V z,double width,int color){
  box(world.move((a+z)*.5).rz(-Math.Atan2(d.x,d.y)),new V(),new V(width,q+.017,width),color,1);
 }
 static void fx(int who,double height){
- if(shot>4||shot==0||shot==3)return;
+ if(shot>4||shot==0||shot==3||handoffInProgress())return;
  if(shot!=4||T<17.43){
  double y=.37+1.96*(.5-.5*Math.Cos(local*3.62));
  for(int s=-1;s<=1;s+=2)b(.89*s,y,.85,.81,.025,.082,accent,1);
@@ -78,10 +100,33 @@ static void fx(int who,double height){
  bolt(a,c,.054*power,0x346fff);a.z-=.038;c.z-=.038;bolt(a,c,.019*power,0xeaffff);c.z+=.038;a=c;
  }}
 }
+static bool handoffInProgress(){
+ return T>=7.40 && T<9.48;
+}
+static double stepAcross(double start,double end){
+ double phase=beat(start,end);
+ return .86*Math.Sin(Math.PI*phase);
+}
+static void lineUp(){
+ // Students cross in separate lanes in front of the scanner posts.
+ double enter=beat(7.94,9.48);
+ if(T<8.94){
+  double turn=beat(7.4,7.92);
+  student(1,3.44*beat(7.68,8.94),1.13-1.25*beat(7.4,8.06),-1.36*turn,
+          .23-.21*beat(7.94,8.26));
+ }
+ if(T>=7.94){
+  student(2,-3.44*(1-enter),.01+1.12*beat(8.84,9.48),-1.36*(1-beat(8.8,9.48)),
+          .02+.21*beat(8.64,8.98));
+ }
+}
 static void render(int f){
  T=f/24.0;shot=f<101?0:f<200?1:f<301?2:f<377?3:f<483?4:f<552?5:6;
  double[] starts={0,101,200,301,377,483,552};
- local=T-starts[shot]/24;power=smooth((local-.54)/1.02);
+ local=T-starts[shot]/24;
+ power=smooth((local-.54)/1.02);
+ if(shot==1)power*=1-beat(7.12,7.4);
+ if(shot==2)power=beat(9.48,10.44);
  int who=shot==1||shot==6?1:shot==2||shot==5?2:0;
  accent=shot==4&&T>=17.42||shot>=5?0xff3859:who==1?0x51ffbd:who==2?0x57bcff:0xffc867;
  reflected=false;glow=0;light=1.07+(shot==2?.085*power*Math.Sin(T*25):0);
@@ -89,22 +134,44 @@ static void render(int f){
  eye=new V(1.12*Math.Cos(local*.69),1.93,-3.11);
  F=H*(.78+local*.032);
  if(shot==0){
- eye=new V(.28*Math.Sin(T),2.56-.26*T,-5.5+T*.94);F=H*.68;
+  double track=beat(0,4.2);
+  eye=new V(.54-.76*track,2.65-1.09*track,-5.6+3.18*track);
+  aim=new V(0,1.46,0);
+  F=H*(.63+.06*track);
+ }else if(shot==1||shot==2){
+  double pan=beat(7.08,9.88);
+  double wide=beat(6.94,8.19)-beat(8.82,10.47);
+  eye=new V(.69-1.38*pan,1.95+.3*wide,-3.26-1.6*wide);
+  F=H*(.87-.16*wide);
  }else if(shot==3){
- eye=new V(.71-.27*local,1.56,-4.47+local*.93);aim=new V(0,1.38,-2.26+local*.97);F=H*(.57+local*.052);
- }else if(shot==4&&T>18.75){
- eye=new V(.23,1.88,-.43);aim=new V(0,1.84,1.14);F=H*.85;
- }else if(shot==5||shot==6){
- eye=new V(shot==5?-.46:.44,1.56,-1.27+.08*local);aim=new V(shot==5?-.06:.03,1.55,.86);F=H*(shot==5?.46:.43);
+  double approach=beat(12.54,15.70);
+  eye=new V(.55-.69*approach,1.69,-4.74+local*.98);
+  aim=new V(0,1.31,-2.38+local*1.12);F=H*(.57+approach*.067);
+ }else if(shot==4){
+  double push=beat(18.15,19.71);
+  eye=new V(.58-.42*push,1.93,-3.21+1.79*push);
+  aim=new V(0,1.82,1.13);F=H*(.85+.10*push);
+ }else{
+  double pan=beat(22.11,23.94);
+  eye=new V(-.64+1.28*pan,1.57,-2.61+.12*beat(24,26.93));
+  aim=new V(-.68+1.36*pan,1.44,.47);
+  F=H*(.52+.054*beat(24,26.93));
  }
  D=(aim-eye).unit();R=D.cross(new V(0,1,0)).unit();U=R.cross(D);
  System.Array.Clear(depth,0,depth.Length);System.Array.Clear(pixels,0,pixels.Length);
  hall();
- if(shot==5||shot==6){
- student(0,.59,.82,.8,.23);
- student(who,-.54,.96,-.68,.23);
- }else if(shot==3)student(0,0,-2.38+local*1.096,3.14,.027+.21*beat(14.68,15.05));
- else student(who,0,1.13,0,.23);
+ if(shot>=5){
+  double turn=beat(22.48,23.81);
+  student(0,0,.72,.79-1.58*turn,.23);
+  student(2,-1.28,-.16,-.66,.02);
+  student(1,1.28,-.16,.66,.02);
+ }else if(shot==0){
+  student(0,0,-.39,0,.02);
+ }else if(shot==1||shot==2){
+  lineUp();
+ }else if(shot==3){
+  student(0,0,-2.38+local*1.12,3.14,.02+.21*beat(14.76,15.06));
+ }else student(0,0,1.13,0,.23);
  fx(who,0);
  for(int i=0;i<pixels.Length;i++){
  double x=(double)(i%W)/W-.5,y=(double)(i/W)/H-.5;
@@ -114,6 +181,3 @@ static void render(int f){
  stream.Write(output,0,output.Length);
 }
 }
-
-
-

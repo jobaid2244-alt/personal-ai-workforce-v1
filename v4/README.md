@@ -18,6 +18,18 @@ python v4/cut_academy.py
 
 This rebuilds the scene and writes `Power_Test_V41.mp4` at 720 × 1280, 24 fps, plus `Academy.wav` and `Academy.srt`. Existing outputs with those names are replaced. Keep the inputs and outputs private.
 
+### Check a classroom export
+
+The classroom now follows Mia off the platform and Axel onto it. The last exchange pans between both classmates. The exporter estimates mouth opening from the mix during their speaking windows. The visual check uses a placeholder rhythm without audio.
+
+If Impact is unavailable, set `ACADEMY_FONT` to a local bold TrueType font. After exporting, run the following from the same directory with FFmpeg and ffprobe on PATH. Keep the private inputs in place for comparison.
+
+```powershell
+python v4/check_academy.py
+```
+
+This decodes the MP4, checks dimensions, frame count, playback rate and audio duration, compares the WAV trim and fade, and checks the SRT against the first 24 input cues. Watch the scanner changeover at 7–10 seconds, Kai's reaction at 17–20 seconds, and the speaker change at 22–24 seconds to judge the performances.
+
 ## Mirror Awakening prototype
 
 This Windows build renders 240 frames at 720 × 1280 and 24 fps. The standalone C# renderer uses the CPU to draw a procedural 3D bedroom, articulated character and a separate reflection pass. It needs no game installation, cloud account, asset download or API key. All paths below are relative to the repository root.
